@@ -37,8 +37,8 @@ public class MatchInputResolutionExtension : Extension
     /// <summary>Upper limit on the output pixel count in <see cref="ModeImageResolution"/> mode.</summary>
     public static T2IRegisteredParam<double> MaxMegapixels;
 
-    /// <summary>Multiplier applied to the chosen output width and height, to reduce the resolution while keeping its shape.</summary>
-    public static T2IRegisteredParam<double> ResolutionScale;
+    /// <summary>Optional limit, in pixels, on the longer side of the output. Reduces the resolution while keeping its shape.</summary>
+    public static T2IRegisteredParam<int> MaxSideLength;
 
     /// <summary>What a processed input image was sized from, so that running the handler again on the same request gives the same result.</summary>
     /// <param name="SourceWidth">Width of the original input image.</param>
@@ -63,8 +63,8 @@ public class MatchInputResolutionExtension : Extension
         MaxMegapixels = T2IParamTypes.Register<double>(new("Match Resolution Max Megapixels", "Only used by 'Image Resolution' mode.\nInput images larger than this are scaled down to fit, keeping their shape. This stops a large photo from becoming a huge generation.\n1 megapixel is 1024x1024, 4 is 2048x2048.",
             "4", Min: 0.25, Max: 64, Step: 0.25, ViewMax: 8, ViewType: ParamViewType.SLIDER, Group: MatchGroup, OrderPriority: 2, Examples: ["1", "2", "4", "8"]
             ));
-        ResolutionScale = T2IParamTypes.Register<double>(new("Match Resolution Scale", "Reduces the output resolution while keeping its shape. Works in every mode.\n1 leaves the size as chosen by the mode, 0.5 halves the width and height.",
-            "1", IgnoreIf: "1", Min: 0.1, Max: 1, Step: 0.05, ViewType: ParamViewType.SLIDER, Group: MatchGroup, OrderPriority: 3, Examples: ["0.25", "0.5", "0.75", "1"]
+        MaxSideLength = T2IParamTypes.Register<int>(new("Match Resolution Max Side Length", "When enabled, limits the longer side of the output to this many pixels, in every mode.\nA larger output is scaled down to it, keeping its shape. A smaller output is left alone.\nAdjusts in steps of 16 pixels. The value is rounded to a size the model accepts (a multiple of 16, 32 or 64 depending on the model).",
+            "1024", Toggleable: true, Min: 64, ViewMin: 256, Max: 16384, ViewMax: 4096, Step: 16, ViewType: ParamViewType.POT_SLIDER, Group: MatchGroup, OrderPriority: 3, Examples: ["512", "768", "1024", "1536", "2048"]
             ));
         T2IParamInput.SpecialParameterHandlers.Add(ApplyMatch);
     }
@@ -109,21 +109,21 @@ public class MatchInputResolutionExtension : Extension
         {
             T2IModel model = input.Get(T2IParamTypes.Model, null);
             int precision = model?.ModelClass?.CompatClass?.ResolutionPrecision ?? 16;
-            double scale = Math.Clamp(input.Get(ResolutionScale, 1), 0.01, 1);
-            if (mode == ModeSetResolutionCropImage)
+            double targetWidth = baseWidth, targetHeight = baseHeight;
+            if (mode == ModeImageAspectModelSize)
             {
-                (width, height) = (RoundSide(baseWidth * scale, precision), RoundSide(baseHeight * scale, precision));
+                (targetWidth, targetHeight) = FitToPixelCount(sourceWidth, sourceHeight, ModelPixelCount(input, model));
             }
-            else if (mode == ModeImageAspectModelSize)
-            {
-                double pixels = ModelPixelCount(input, model) * scale * scale;
-                (width, height) = FitToPixelCount(sourceWidth, sourceHeight, pixels, precision);
-            }
-            else
+            else if (mode != ModeSetResolutionCropImage)
             {
                 double maxPixels = input.Get(MaxMegapixels, 4) * PixelsPerMegapixel;
-                (width, height) = FitToMaxPixels(sourceWidth * scale, sourceHeight * scale, maxPixels, precision);
+                (targetWidth, targetHeight) = FitToMaxPixels(sourceWidth, sourceHeight, maxPixels);
             }
+            if (input.TryGet(MaxSideLength, out int maxSide))
+            {
+                (targetWidth, targetHeight) = LimitLongSide(targetWidth, targetHeight, maxSide);
+            }
+            (width, height) = (RoundSide(targetWidth, precision), RoundSide(targetHeight, precision));
         }
         Image fitted;
         try
@@ -229,19 +229,31 @@ public class MatchInputResolutionExtension : Extension
         return (double)standardWidth * standardHeight;
     }
 
-    /// <summary>Keeps the source resolution, scaling it down (preserving shape) only if it has more than <paramref name="maxPixels"/> pixels.</summary>
-    public static (int, int) FitToMaxPixels(double sourceWidth, double sourceHeight, double maxPixels, int precision)
+    /// <summary>Keeps the source resolution, scaling it down (preserving shape) only if it has more than <paramref name="maxPixels"/> pixels. The result is not yet rounded.</summary>
+    public static (double, double) FitToMaxPixels(double sourceWidth, double sourceHeight, double maxPixels)
     {
         double sourcePixels = sourceWidth * sourceHeight;
         double scale = sourcePixels > maxPixels ? Math.Sqrt(maxPixels / sourcePixels) : 1;
-        return (RoundSide(sourceWidth * scale, precision), RoundSide(sourceHeight * scale, precision));
+        return (sourceWidth * scale, sourceHeight * scale);
     }
 
-    /// <summary>Gets a resolution with the source's shape and approximately <paramref name="pixels"/> pixels.</summary>
-    public static (int, int) FitToPixelCount(double sourceWidth, double sourceHeight, double pixels, int precision)
+    /// <summary>Gets a resolution with the source's shape and <paramref name="pixels"/> pixels. The result is not yet rounded.</summary>
+    public static (double, double) FitToPixelCount(double sourceWidth, double sourceHeight, double pixels)
     {
         double scale = Math.Sqrt(pixels / (sourceWidth * sourceHeight));
-        return (RoundSide(sourceWidth * scale, precision), RoundSide(sourceHeight * scale, precision));
+        return (sourceWidth * scale, sourceHeight * scale);
+    }
+
+    /// <summary>Scales a resolution down (preserving shape) so its longer side is at most <paramref name="maxSide"/>. A resolution already within the limit is returned unchanged.</summary>
+    public static (double, double) LimitLongSide(double width, double height, int maxSide)
+    {
+        double longSide = Math.Max(width, height);
+        if (maxSide <= 0 || longSide <= maxSide)
+        {
+            return (width, height);
+        }
+        double scale = maxSide / longSide;
+        return (width * scale, height * scale);
     }
 
     /// <summary>Rounds a side length to the model's resolution precision, kept within the range the Width/Height parameters accept.</summary>

@@ -19,7 +19,7 @@ With no input image, or with the group disabled, nothing changes.
 |---|---|
 | Match Resolution Mode | How the output size is chosen. See the modes below. |
 | Match Resolution Max Megapixels | Only for `Image Resolution`. Larger images are scaled down to fit, keeping their shape, so a phone photo does not become a huge generation. 1 megapixel is 1024x1024; the default of 4 is 2048x2048. |
-| Match Resolution Scale | Reduces the output resolution while keeping its shape, in any mode. 1 leaves it alone; 0.5 halves the width and height. |
+| Match Resolution Max Side Length | Optional, with its own switch. Limits the longer side of the output to this many pixels, in any mode. A larger output is scaled down to it, keeping its shape; a smaller one is left alone. Adjusts in 16-pixel steps. |
 
 | Mode | Output size | What happens to the input image |
 |---|---|---|
@@ -27,17 +27,17 @@ With no input image, or with the group disabled, nothing changes.
 | `Image Aspect, Model Size` | The image's shape at the model's normal pixel count, or your Side Length if that is enabled | Scaled only |
 | `Set Resolution, Crop Image` | Your own Resolution settings | Cropped to that shape, then scaled |
 
-Sizes are rounded to a multiple the model accepts (16 pixels for most models). In the first two modes this can trim a few pixels off the image's edges.
+Sizes, including the Max Side Length you set, are rounded to a multiple the model accepts: 16 pixels for most models, 32 or 64 for some. In the first two modes this can trim a few pixels off the image's edges.
 
 Examples, all with a 4032x3024 phone photo as the input:
 
 | Mode | Settings | Output |
 |---|---|---|
 | Image Resolution | defaults | 2368x1776 (limited to 4 megapixels) |
-| Image Resolution | Scale 0.5 | 2016x1504 |
+| Image Resolution | Max Side Length 1280 | 1280x960 |
 | Image Aspect, Model Size | 1024x1024 model | 1184x880 |
 | Set Resolution, Crop Image | Resolution 1024x1024 | 1024x1024, from the central 3024x3024 of the photo |
-| Set Resolution, Crop Image | Resolution 1024x1024, Scale 0.5 | 512x512, same crop |
+| Set Resolution, Crop Image | Resolution 1024x1024, Max Side Length 512 | 512x512, same crop |
 
 ## Install
 
