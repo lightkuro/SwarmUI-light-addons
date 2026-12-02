@@ -1,4 +1,4 @@
-# SwarmUI-Mobile
+# SwarmUI-light-addons
 
 A SwarmUI extension that fits the output resolution and the input image to each other automatically, every time you generate.
 
@@ -44,7 +44,7 @@ Examples, all with a 4032x3024 phone photo as the input:
 1. On the machine running SwarmUI, clone this repository into the extensions folder:
    ```sh
    cd SwarmUI/src/Extensions
-   git clone https://github.com/lightkuro/SwarmUI-Mobile
+   git clone https://github.com/lightkuro/SwarmUI-light-addons
    ```
 2. Restart SwarmUI. It compiles the extension on startup.
 
@@ -70,5 +70,6 @@ To use a different shape from the image, for example a tall 9:16 output from a w
 
 ## Update or remove
 
-- Update: `git pull` in `SwarmUI/src/Extensions/SwarmUI-Mobile`, or use Server → Extensions, then restart SwarmUI.
+- Update without typing anything: open the Server page, press **Check For Updates**, then **Update and Restart Server**. This works from the classic page and from AhaSwarm, and updates every installed extension that has something new.
+- Update by hand: `git pull` in `SwarmUI/src/Extensions/SwarmUI-light-addons`, then restart SwarmUI.
 - Remove: delete that folder and restart SwarmUI.
