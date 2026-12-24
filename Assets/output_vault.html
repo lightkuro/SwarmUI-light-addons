@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Output Vault</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 28rem; margin: 0 auto; padding: 1.5rem 1rem; }
+h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+form, section { margin-top: 1.25rem; }
+label { display: block; margin-bottom: 1rem; }
+input { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 0.6rem; margin-top: 0.25rem; }
+button { font: inherit; padding: 0.7rem 1rem; width: 100%; margin-bottom: 0.75rem; }
+.message { border-left: 4px solid; padding: 0.25rem 0.75rem; margin-top: 1rem; overflow-wrap: anywhere; white-space: pre-line; }
+.error { border-color: #d33; }
+.warning { border-color: #c80; }
+code { overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1 id="title">Output Vault</h1>
+<div id="summary">Loading...</div>
+<div id="warning" class="message warning" role="status" hidden></div>
+<div id="error" class="message error" role="alert" hidden></div>
+<form id="unlock_form" hidden>
+    <div id="setup_fields">
+        <label>VeraCrypt container file, full path on the server
+            <input id="container" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label id="letter_label">Free drive letter
+            <input id="drive_letter" maxlength="1" autocomplete="off"></label>
+    </div>
+    <label>Container password
+        <input id="password" type="password" autocomplete="current-password"></label>
+    <button id="unlock_button"></button>
+</form>
+<section>
+    <button id="lock_button" hidden>Lock</button>
+    <button id="off_button" hidden>Turn off the vault</button>
+</section>
+<script>
+let sessionId = null;
+
+function byId(id) {
+    return document.getElementById(id);
+}
+
+/** Shows the message in the box, or hides the box if there is no message. */
+function showMessage(id, message) {
+    byId(id).textContent = message || '';
+    byId(id).hidden = !message;
+}
+
+/** Calls a SwarmUI API route, and returns its data or throws an Error with a readable message. */
+async function callApi(route, data) {
+    if (!sessionId && route != 'GetNewSession') {
+        sessionId = (await callApi('GetNewSession', {})).session_id;
+    }
+    let response;
+    try {
+        response = await fetch(`API/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...data, session_id: sessionId }) });
+    }
+    catch (e) {
+        throw new Error('Cannot reach the SwarmUI server.');
+    }
+    let result = await response.json().catch(() => ({ error: `The server answered with status ${response.status}.` }));
+    if (result.error_id == 'invalid_session_id') {
+        sessionId = null;
+        return await callApi(route, data);
+    }
+    if (result.error_id == 'bad_permissions' || (route == 'GetNewSession' && result.error)) {
+        throw new Error('Log in to SwarmUI with an account that may control the vault, then reload this page.');
+    }
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result;
+}
+
+/** Updates the page to match the vault's state. */
+function render(status) {
+    let isOff = status.state == 'off';
+    byId('title').textContent = `Output Vault: ${status.state}`;
+    if (isOff) {
+        byId('summary').textContent = 'SwarmUI saves its output unencrypted. Turning the vault on saves everything new into a VeraCrypt container that you made. Existing files stay where they are.';
+    }
+    else if (status.state == 'locked') {
+        byId('summary').textContent = 'Your output is encrypted and closed. Generating is paused until you unlock it.';
+    }
+    else {
+        byId('summary').textContent = 'Your output is open and can be read on the server until you lock it. Shutting down SwarmUI also locks it.';
+    }
+    byId('unlock_form').hidden = status.state == 'unlocked';
+    byId('setup_fields').hidden = !isOff;
+    byId('letter_label').hidden = !status.windows;
+    byId('container').value = byId('container').value || status.container;
+    byId('container').placeholder = status.windows ? 'C:\\Users\\me\\vault.hc' : '/home/me/vault.hc';
+    byId('drive_letter').value = byId('drive_letter').value || status.drive_letter;
+    byId('unlock_button').textContent = isOff ? 'Turn on and unlock' : 'Unlock';
+    byId('lock_button').hidden = status.state != 'unlocked';
+    byId('off_button').hidden = isOff;
+    let warnings = [];
+    if (!status.veracrypt_found) {
+        warnings.push('VeraCrypt is not installed on the server. Get it from https://veracrypt.io');
+    }
+    if (status.warning) {
+        warnings.push(status.warning);
+    }
+    if (location.protocol != 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+        warnings.push('This page is not using HTTPS, so the password crosses your network unencrypted.');
+    }
+    showMessage('warning', warnings.join('\n'));
+    window.vaultStatus = status;
+}
+
+/** Runs an API route with the buttons disabled, then shows the result. */
+async function run(route, data, busyText) {
+    showMessage('error', null);
+    let buttons = [...document.querySelectorAll('button')];
+    buttons.forEach(b => b.disabled = true);
+    if (busyText) {
+        byId('summary').textContent = busyText;
+    }
+    try {
+        render(await callApi(route, data));
+    }
+    catch (e) {
+        if (window.vaultStatus) {
+            render(window.vaultStatus);
+        }
+        else {
+            byId('summary').textContent = '';
+        }
+        showMessage('error', e.message);
+    }
+    buttons.forEach(b => b.disabled = false);
+}
+
+byId('unlock_form').addEventListener('submit', async e => {
+    e.preventDefault();
+    let password = byId('password').value;
+    byId('password').value = '';
+    await run('OutputVaultUnlock', { password: password, container: byId('container').value.trim(), drive_letter: byId('drive_letter').value }, 'Unlocking... A wrong password can take a minute to be refused.');
+});
+byId('lock_button').addEventListener('click', () => run('OutputVaultLock', {}, 'Locking... This takes a few seconds longer right after generating.'));
+byId('off_button').addEventListener('click', () => {
+    if (confirm(`New files will be saved unencrypted in "${window.vaultStatus.previous_output_path}" again. Your container file is kept, but its images will not show in SwarmUI's history. Turn off the vault?`)) {
+        run('OutputVaultTurnOff', {}, 'Turning off...');
+    }
+});
+run('OutputVaultStatus', {});
+</script>
+</body>
+</html>
